@@ -13,6 +13,11 @@ var ua = require("universal-analytics"); // Google Analytics. https://npmjs.org/
 var BaseModel = require("./baseModel.cjs").BaseModel;
 var transports = require("./transports.cjs");
 
+// The message of a log entry, followed by the stack when an Error was logged.
+function messageText(info) {
+  return info.stack ? info.message + "\n" + info.stack : String(info.message);
+}
+
 // Convert an ampm 1.7.10 file.datePattern such as ".yyyy-MM-dd.log" (winston-daily-rotate-file 1.x
 // tokens) to a moment pattern for winston-daily-rotate-file, keeping everything else literal.
 function legacyDatePattern(pattern) {
@@ -110,8 +115,11 @@ exports.Logging = BaseModel.extend({
     BaseModel.prototype.initialize.apply(this);
 
     // Create logger using modern Winston API
+    // errors(): logger.error(err) keeps the Error's message and stack, as winston 2 did
+    // (without it the message is lost and "undefined" is logged).
     global.logger = winston.createLogger({
       exitOnError: $$persistence.get("exitOnError"),
+      format: winston.format.errors({ stack: true }),
       transports: [],
     });
 
@@ -127,9 +135,9 @@ exports.Logging = BaseModel.extend({
             : winston.format.simple(),
           winston.format.printf(
             (info) =>
-              `${info.timestamp ? info.timestamp + " " : ""}${info.level}: ${
-                info.message
-              }`
+              `${info.timestamp ? info.timestamp + " " : ""}${info.level}: ${messageText(
+                info
+              )}`
           )
         ),
         level: this.get("console").level,
@@ -157,8 +165,8 @@ exports.Logging = BaseModel.extend({
         this.get("file").json ? winston.format.json() : winston.format.simple(),
         winston.format.printf((info) =>
           legacy
-            ? `${info.timestamp} - ${info.level}: ${info.message}`
-            : `${info.timestamp}: ${info.level}: ${info.message}`
+            ? `${info.timestamp} - ${info.level}: ${messageText(info)}`
+            : `${info.timestamp}: ${info.level}: ${messageText(info)}`
         )
       );
 
