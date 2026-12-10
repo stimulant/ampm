@@ -18,6 +18,29 @@ function messageText(info) {
   return info.stack ? info.message + "\n" + info.stack : String(info.message);
 }
 
+// Look up a dotted path such as "persistence.launchCommand" in an object.
+function deepFind(obj, path) {
+  var paths = path.split(".");
+  var current = obj;
+  for (var i = 0; i < paths.length; ++i) {
+    if (current == null || current[paths[i]] === undefined) {
+      return undefined;
+    }
+    current = current[paths[i]];
+  }
+  return current;
+}
+
+// Build a mail subject / Slack heading: "{hostname}" becomes os.hostname() and
+// "{some.config.path}" the value at that path in the config.
+function formatSubject(subject) {
+  subject = subject ? subject.replace("{hostname}", os.hostname()) : os.hostname();
+  return subject.replace(/\{([^\}]+)\}/g, function (mustache, param) {
+    var configProp = deepFind($$config, param);
+    return configProp === undefined ? mustache : configProp;
+  });
+}
+
 // Convert an ampm 1.7.10 file.datePattern such as ".yyyy-MM-dd.log" (winston-daily-rotate-file 1.x
 // tokens) to a moment pattern for winston-daily-rotate-file, keeping everything else literal.
 function legacyDatePattern(pattern) {
@@ -94,6 +117,14 @@ exports.Logging = BaseModel.extend({
       from: "", // Where the emails should appear to be from.
       password: "", // The password to log in with.
       to: "", // Where the emails should go.
+    },
+
+    // Settings for the Slack logger.
+    slack: {
+      enabled: false, // false to turn off
+      webhookUrl: "", // The Slack incoming webhook URL, e.g. "%AMPM_SLACK_WEBHOOK%" to read it from the environment.
+      subject: "ERROR: {hostname}", // The first line of each message, formatted like mail.subject.
+      level: "error", // The logging level to write: info, warn, error.
     },
 
     cacheAmount: 20, // How many lines of logs and events to show in the web console.
@@ -193,41 +224,31 @@ exports.Logging = BaseModel.extend({
 
     // Set up email.
     if (this.get("mail").enabled) {
-      var subject = this.get("mail").subject;
-      if (subject) {
-        subject = subject.replace("{hostname}", os.hostname());
-      } else {
-        subject = os.hostname();
-      }
-
-      function deepFind(obj, path) {
-        var paths = path.split(".");
-        var current = obj;
-        var i;
-
-        for (i = 0; i < paths.length; ++i) {
-          if (current[paths[i]] === undefined) {
-            return undefined;
-          } else {
-            current = current[paths[i]];
-          }
-        }
-        return current;
-      }
-
-      subject = subject.replace(/\{([^\}]+)\}/g, function (mustache, param) {
-        var configProp = deepFind($$config, param);
-        return configProp === undefined ? mustache : configProp;
-      });
-
       try {
         logger.add(
           new transports.MailTransport(
-            _.extend({}, this.get("mail"), { subject: subject })
+            _.extend({}, this.get("mail"), {
+              subject: formatSubject(this.get("mail").subject),
+            })
           )
         );
       } catch (e) {
         console.error("Failed to initialize mail transport:", e);
+      }
+    }
+
+    // Set up Slack. Gets the same entries as email, including the "App went away" history.
+    if (this.get("slack").enabled) {
+      try {
+        logger.add(
+          new transports.SlackTransport(
+            _.extend({}, this.get("slack"), {
+              subject: formatSubject(this.get("slack").subject),
+            })
+          )
+        );
+      } catch (e) {
+        console.error("Failed to initialize Slack transport: " + e.message);
       }
     }
 

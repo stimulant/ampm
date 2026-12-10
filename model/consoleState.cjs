@@ -75,12 +75,20 @@ exports.ConsoleState = BaseModel.extend({
 
     var permissions = user ? $$config.permissions[user] : null;
 
-    return _.merge(_.cloneDeep($$config), {
+    var full = _.merge(_.cloneDeep($$config), {
       network: network,
       persistence: persistence,
       logging: logging,
       permissions: permissions,
     });
+
+    // Don't send secrets (already expanded from %ENV_VAR%s) to the web console.
+    ["mail.password", "slack.webhookUrl"].forEach(function (key) {
+      if (_.get(full.logging, key)) {
+        _.set(full.logging, key, "(hidden)");
+      }
+    });
+    return full;
   },
 
   // On initial socket connection with the console, listen for commands and send out the config.

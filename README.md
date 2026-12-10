@@ -9,7 +9,7 @@ ampm is [Stimulant's](http://stimulant.com) tool for monitoring public-facing so
 
 - Launches an application and restarts it when it crashes, leaks, or whenever you want it to.
 - Provides application configuration, and applies different settings for different environments.
-- Makes it easy to log troubleshooting information to a file, and email out any errors or crashes.
+- Makes it easy to log troubleshooting information to a file, and send any errors or crashes out by email or Slack.
 - (no longer supported) Makes it easy to integrate Google Analytics with an application.
 - Provides hooks for custom server-side logic and ways for multiple instances of an app to communicate.
 - Provides a mobile-friendly web panel which displays app status and controls.
@@ -267,9 +267,36 @@ The logging module sends logs from ampm and the application being monitored to a
         "to": "" // The email address where the emails should go
     },
 
+    // Settings for the Slack logger.
+    "slack": {
+        "enabled": false, // false to turn off
+        "webhookUrl": "", // A Slack incoming webhook URL. Use "%AMPM_SLACK_WEBHOOK%" to read it from an environment variable.
+        "subject": "ERROR: {hostname}", // The first line of each message, formatted like mail.subject.
+        "level": "error" // The logging level to write: info, warn, error.
+    },
+
     "cacheAmount": 20 // How many lines of logs and events to show in the web console.
 }
 ```
+
+### Slack alerts
+
+ampm can post the same alerts it emails to a Slack channel. Everything at `logging.slack.level` or above is posted, including the "App went away" alert with the last `cacheAmount` log lines.
+
+1. In Slack, create an app with an [incoming webhook](https://api.slack.com/messaging/webhooks) for the channel that should get the alerts, and copy its URL.
+2. Treat the URL as a password: anyone who has it can post to the channel. Keep it out of `ampm.json` by setting an environment variable on the machine (for example `setx AMPM_SLACK_WEBHOOK "https://hooks.slack.com/services/..."` on Windows) and referring to it in the config:
+
+```JavaScript
+"logging": {
+    "slack": {
+        "enabled": true,
+        "webhookUrl": "%AMPM_SLACK_WEBHOOK%",
+        "subject": "SDW: {hostname}"
+    }
+}
+```
+
+Each message is the subject in bold, then the log entry in a code block (cut off after 3500 characters). Slack and email can be enabled together. If the URL is missing (for example the environment variable isn't set), ampm prints a warning at startup and runs without Slack. If a post fails, ampm prints the reason to the console (never the URL) and carries on. Like `mail.password`, the webhook URL is shown as `(hidden)` in the web console.
 
 <a name="configuration-networking"></a>
 
@@ -346,7 +373,7 @@ You can log any message to ampm and it will go through its logging mechanism, in
 }
 ```
 
-The `level` can be `error`, `warn`, or `info`. `error` is the most severe, and is emailed out by default. This can be configured with `logging.mail.level`.
+The `level` can be `error`, `warn`, or `info`. `error` is the most severe, and is emailed (and posted to Slack, if set up) by default. This can be configured with `logging.mail.level` and `logging.slack.level`.
 
 <a name="integration-events"></a>
 

@@ -77,4 +77,84 @@ class MailTransport extends Transport {
   }
 }
 
-module.exports = { CallbackTransport: CallbackTransport, MailTransport: MailTransport };
+// Slack shows long messages poorly; keep the head of long entries.
+var SLACK_MAX_BODY = 3500;
+
+// Slack mrkdwn treats &, < and > as control characters.
+function slackEscape(text) {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+// Posts each log entry at or above its level to a Slack incoming webhook, with
+// the same text the mail transport sends. Uses Node's built-in fetch. A failed
+// post is reported on stderr and otherwise ignored.
+class SlackTransport extends Transport {
+  constructor(opts) {
+    super(opts);
+    this.name = "slack";
+    var url = opts.webhookUrl;
+    // The config loader turns an unset %ENV_VAR% into the string "undefined".
+    if (typeof url !== "string" || !/^https?:\/\/\S+$/i.test(url)) {
+      throw new Error(
+        "logging.slack.webhookUrl is missing or is not an http(s) URL" +
+          (url === "undefined" ? " (is its environment variable set?)" : "")
+      );
+    }
+    this._url = url;
+    this._subject = opts.subject;
+    this._timeout = opts.timeout || 10000;
+  }
+
+  log(info, callback) {
+    try {
+      var text = String(info.message);
+      var meta = metaOf(info);
+      if (meta) {
+        text += "\n\n" + util.inspect(meta, { depth: 5 });
+      }
+      if (text.length > SLACK_MAX_BODY) {
+        text = text.slice(0, SLACK_MAX_BODY) + "\n... (truncated)";
+      }
+      // Keep the entry inside one code block even if it contains ``` (a zero-width space splits it).
+      text = slackEscape(text).replace(/```/g, "`\u200b``");
+
+      this._post({
+        text: "*" + slackEscape(this._subject) + "*\n```" + text + "```",
+      });
+    } catch (e) {
+      console.error("ampm: could not post log to Slack: " + e.message);
+    }
+    this.emit("logged", info);
+    callback();
+  }
+
+  _post(payload) {
+    // Logging failures through winston would try to post them again, and the
+    // webhook URL is a secret, so report them on stderr without it.
+    fetch(this._url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(this._timeout),
+    })
+      .then(function (res) {
+        if (!res.ok) {
+          return res.text().then(function (body) {
+            console.error(
+              "ampm: Slack webhook returned " + res.status + ": " + body.slice(0, 200)
+            );
+          });
+        }
+      })
+      .catch(function (err) {
+        var cause = err.cause ? " (" + (err.cause.code || err.cause.message) + ")" : "";
+        console.error("ampm: could not post log to Slack: " + err.message + cause);
+      });
+  }
+}
+
+module.exports = {
+  CallbackTransport: CallbackTransport,
+  MailTransport: MailTransport,
+  SlackTransport: SlackTransport,
+};
