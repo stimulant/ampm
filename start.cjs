@@ -66,10 +66,21 @@ process.argv.slice(4).forEach(function (a, i) {
 });
 
 function start() {
-  var ampm = child_process.spawn("nodemon", args, {
-    stdio: "inherit",
-    shell: process.platform === "win32",
-  });
+  var ampm;
+  if (process.platform === "win32") {
+    // nodemon is a .cmd on Windows, which Node only runs through a shell. Pass one
+    // quoted command line rather than shell + args (deprecated, DEP0190).
+    var line = ["nodemon"]
+      .concat(
+        args.map(function (a) {
+          return '"' + String(a).replace(/"/g, '""') + '"';
+        })
+      )
+      .join(" ");
+    ampm = child_process.spawn(line, { stdio: "inherit", shell: true });
+  } else {
+    ampm = child_process.spawn("nodemon", args, { stdio: "inherit" });
+  }
   ampm.on("close", start);
 }
 

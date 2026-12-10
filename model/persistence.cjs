@@ -9,7 +9,6 @@ var moment = require("moment"); // Date processing. http://momentjs.com/
 var Backbone = require("backbone"); // Data model utilities. http://backbonejs.org/
 var cron = require("node-cron"); // Schedule processing.
 var cronParser = require("cron-parser"); // Cron string parsing.
-var execa = require("execa"); // Modern child process execution. https://github.com/sindresorhus/execa
 var kill = require('tree-kill');
 
 var BaseModel = require("./baseModel.cjs").BaseModel;
@@ -255,12 +254,12 @@ exports.Persistence = BaseModel.extend({
     try {
       const options = { tz: Intl.DateTimeFormat().resolvedOptions().timeZone };
       var lastStartup = cronParser
-        .parseExpression(startupCron, options)
+        .CronExpressionParser.parse(startupCron, options)
         .prev()
         .toDate()
         .getTime();
       var lastShutdown = cronParser
-        .parseExpression(shutdownCron, options)
+        .CronExpressionParser.parse(shutdownCron, options)
         .prev()
         .toDate()
         .getTime();
@@ -300,17 +299,14 @@ exports.Persistence = BaseModel.extend({
       logger.info("App started on PID " + this.processId() + ".");
 
       if (this.get("postLaunchCommand")) {
-        execa
-          .command(this.get("postLaunchCommand"))
-          .then(function (result) {
-            // Original callback was function(err, output) where output was stdout
-            // On success, err is null.
-            console.log(null, result.stdout);
-          })
-          .catch(function (error) {
-            // On error, err is the error object. error.stdout contains any stdout.
-            console.log(error, error.stdout);
-          });
+        // Run through the shell, as ampm 1.7.10 did, so shell built-ins such as
+        // "start" work, and aren't mistaken for a start.bat in the working folder.
+        child_process.exec(
+          this.get("postLaunchCommand"),
+          function (error, stdout) {
+            console.log(error, stdout);
+          }
+        );
       }
 
       if (this._startupCallback) {
@@ -490,32 +486,32 @@ exports.Persistence = BaseModel.extend({
 
     // Start the app.
     logger.info("App starting up.");
-    this._appProcess = child_process
-      .spawn(parts[0], parts.slice(1), {
-        cwd: path.dirname(parts[0]),
-        shell: true,
-      })
-      .on(
-        "exit",
-        _.bind(function () {
-          var pid = this.processId();
-          this._appProcess = null;
-          if (!this._isShuttingDown && this.get("restartOnProcessExit")) {
-            logger.error("Application (PID " + pid + ") exited unexpectedly!");
-            logger.info("Attempting to restart application.");
-            this.startApp();
-          }
-        }, this)
-      )
-      .on(
-        "error",
-        _.bind(function (err) {
-          logger.error(
-            "Application could not be started. Is the launchCommand path correct?"
-          );
-          this._appProcess = null;
-        }, this)
-      );
+    this._appProcess = this._spawnCommand(parts);
+    if (this._appProcess) {
+      this._appProcess
+        .on(
+          "exit",
+          _.bind(function () {
+            var pid = this.processId();
+            this._appProcess = null;
+            if (!this._isShuttingDown && this.get("restartOnProcessExit")) {
+              logger.error("Application (PID " + pid + ") exited unexpectedly!");
+              logger.info("Attempting to restart application.");
+              this.startApp();
+            }
+          }, this)
+        )
+        .on(
+          "error",
+          _.bind(function (err) {
+            logger.error(
+              "Application could not be started. Is the launchCommand path correct? " +
+                err.message
+            );
+            this._appProcess = null;
+          }, this)
+        );
+    }
     this._resetRestartTimeout(this.get("startupTimeout"));
 
     if (!this.get("sideCommand")) {
@@ -524,17 +520,56 @@ exports.Persistence = BaseModel.extend({
 
     // Start the side process.
     parts = this._parseCommand(this.get("sideCommand"));
-    this._sideProcess = child_process
-      .spawn(parts[0], parts.slice(1), {
-        cwd: path.dirname(parts[0]),
-        shell: true
-      })
-      .on(
-        "exit",
-        _.bind(function () {
-          this._sideProcess = null;
-        }, this)
+    this._sideProcess = this._spawnCommand(parts);
+    if (this._sideProcess) {
+      this._sideProcess
+        .on(
+          "exit",
+          _.bind(function () {
+            this._sideProcess = null;
+          }, this)
+        )
+        .on(
+          "error",
+          _.bind(function (err) {
+            logger.error("Side process could not be started. " + err.message);
+            this._sideProcess = null;
+          }, this)
+        );
+    }
+  },
+
+  // Spawn a parsed command (see _parseCommand). Executables are started directly,
+  // so the tracked PID is the app's own. Windows .bat/.cmd files need a shell, which
+  // Node requires for them since CVE-2024-27980; every part is quoted so paths with
+  // spaces survive. Returns the child process, or null if it could not be spawned.
+  _spawnCommand: function (parts) {
+    var cwd = path.dirname(parts[0]);
+    if (!fs.existsSync(cwd)) {
+      cwd = process.cwd();
+    }
+
+    var options = { cwd: cwd, stdio: "ignore", windowsHide: false };
+    var ext = path.extname(parts[0]).toLowerCase();
+    var needsShell =
+      process.platform === "win32" && (ext === ".bat" || ext === ".cmd");
+
+    try {
+      if (needsShell) {
+        var line = parts
+          .map(function (p) {
+            return '"' + String(p).replace(/"/g, '""') + '"';
+          })
+          .join(" ");
+        return child_process.spawn(line, _.extend(options, { shell: true }));
+      }
+      return child_process.spawn(parts[0], parts.slice(1), options);
+    } catch (err) {
+      logger.error(
+        "Could not start " + parts[0] + ". Is the command path correct? " + err.message
       );
+      return null;
+    }
   },
 
   // Given a command line, parse into an array where the first item is the executable and the rest are the arguments.
@@ -548,7 +583,10 @@ exports.Persistence = BaseModel.extend({
     while (i < split.length) {
       var part = split[i];
       var first = part[0];
-      if (first == "'" || first == '"') {
+      if ((first == "'" || first == '"') && part.length > 1 && part[part.length - 1] == first) {
+        // A quoted part with no spaces, e.g. "C:\app\app.exe".
+        part = part.substr(1, part.length - 2);
+      } else if (first == "'" || first == '"') {
         part = part.substr(1);
         var j = i + 1;
         while (j < split.length) {

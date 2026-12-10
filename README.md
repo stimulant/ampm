@@ -211,7 +211,9 @@ The logging module sends logs from ampm and the application being monitored to a
         "filename": "logs/server", // Path to the log file, relative to the config file.
         "maxsize": 1048576, // The max size of the log file before rolling over (1MB default)
         "json": false, // Whether to log in JSON format.
-        "level": "info" // The logging level to write: info, warn, error.
+        "level": "info", // The logging level to write: info, warn, error.
+        "legacyNaming": false, // true to name and format files as ampm 1.7.10 did: "server.2024-01-31.log" (UTC date), "2024-01-31 09:00:00 - info: message" lines. Default names files "server-2024-01-31".
+        "datePattern": ".yyyy-MM-dd.log" // With legacyNaming, the date part of the file name (yyyy, yy, MM, dd, HH, mm; anything else is kept as is).
     },
 
     // Settings for the console logger.
@@ -255,6 +257,7 @@ The logging module sends logs from ampm and the application being monitored to a
     "mail": {
         "enabled": true, // false to turn off
         "ssl": false, // Whether to use SSL.
+        "port": null, // The SMTP port. Defaults to 465 with ssl, 25 without.
         "subject": "ERROR: {hostname}", // The subject of the emails. "{hostname}" is replaced by the output of os.hostname(). Paths to anything in the config object can be used as well.
         "level": "error", // The logging level to write: info, warn, error.
         "host": "", // The SMTP server to use. eg. smtp.gmail.com

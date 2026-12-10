@@ -11,6 +11,21 @@ var fs = require("fs-extra"); // Enhanced file system with recursive directory c
 var ua = require("universal-analytics"); // Google Analytics. https://npmjs.org/package/universal-analytics
 
 var BaseModel = require("./baseModel.cjs").BaseModel;
+var transports = require("./transports.cjs");
+
+// Convert an ampm 1.7.10 file.datePattern such as ".yyyy-MM-dd.log" (winston-daily-rotate-file 1.x
+// tokens) to a moment pattern for winston-daily-rotate-file, keeping everything else literal.
+function legacyDatePattern(pattern) {
+  pattern = pattern || ".yyyy-MM-dd.log";
+  var tokens = { yyyy: "YYYY", yy: "YY", MM: "MM", dd: "DD", HH: "HH", mm: "mm" };
+  return pattern
+    .split(/(yyyy|yy|MM|dd|HH|mm)/)
+    .map(function (part) {
+      if (!part) return "";
+      return tokens[part] || "[" + part + "]";
+    })
+    .join("");
+}
 
 // Initialize and manage the various loggers.
 exports.Logging = BaseModel.extend({
@@ -131,13 +146,19 @@ exports.Logging = BaseModel.extend({
         fs.mkdirSync(dir, { recursive: true });
       }
 
+      // legacyNaming: name and format files as ampm 1.7.10 did, e.g. "server.2024-01-31.log"
+      // (UTC date, from the file.datePattern setting) with "2024-01-31 09:00:00 - info: message" lines.
+      const legacy = !!this.get("file").legacyNaming;
+
       const fileFormat = winston.format.combine(
         winston.format.timestamp({
           format: "YYYY-MM-DD HH:mm:ss",
         }),
         this.get("file").json ? winston.format.json() : winston.format.simple(),
-        winston.format.printf(
-          (info) => `${info.timestamp}: ${info.level}: ${info.message}`
+        winston.format.printf((info) =>
+          legacy
+            ? `${info.timestamp} - ${info.level}: ${info.message}`
+            : `${info.timestamp}: ${info.level}: ${info.message}`
         )
       );
 
@@ -151,6 +172,12 @@ exports.Logging = BaseModel.extend({
         level: this.get("file").level,
         handleExceptions: !$$persistence.get("exitOnError"),
       };
+
+      if (legacy) {
+        fileOptions.filename = path.basename(this.get("file").filename) + "%DATE%";
+        fileOptions.datePattern = legacyDatePattern(this.get("file").datePattern);
+        fileOptions.utc = true;
+      }
 
       const winstonDailyRotateFile = require("winston-daily-rotate-file");
       logger.add(new winstonDailyRotateFile(fileOptions));
@@ -185,26 +212,12 @@ exports.Logging = BaseModel.extend({
         return configProp === undefined ? mustache : configProp;
       });
 
-      const mailOptions = {
-        transportOptions: {
-          host: this.get("mail").host,
-          auth: {
-            user: this.get("mail").username,
-            pass: this.get("mail").password,
-          },
-          secure: this.get("mail").ssl,
-        },
-        messageOptions: {
-          to: this.get("mail").to,
-          from: this.get("mail").from,
-          subject: subject,
-        },
-        level: this.get("mail").level,
-      };
-
       try {
-        const Mail = require("winston-mail-lite"); // Corrected import
-        logger.add(new Mail(mailOptions));
+        logger.add(
+          new transports.MailTransport(
+            _.extend({}, this.get("mail"), { subject: subject })
+          )
+        );
       } catch (e) {
         console.error("Failed to initialize mail transport:", e);
       }
@@ -243,10 +256,12 @@ exports.Logging = BaseModel.extend({
     if (this.get("cacheAmount")) {
       this.set("logCache", []);
       this.set("eventCache", []);
-      // Updated to use modern Winston 'logged' event instead of 'logging'
-      logger.on(
-        "logged",
-        _.bind(function (info) {
+      // Winston 3 loggers don't emit 'logged', so collect entries with a transport.
+      // It uses the console's level, as the winston 2 version cached console output.
+      logger.add(
+        new transports.CallbackTransport({
+          level: this.get("console").level,
+          callback: _.bind(function (info) {
           if (info.level) {
             var cache = this.get("logCache");
             cache.push({
@@ -264,7 +279,8 @@ exports.Logging = BaseModel.extend({
               );
             }
           }
-        }, this)
+          }, this),
+        })
       );
     }
 
