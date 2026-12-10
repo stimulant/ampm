@@ -12,6 +12,15 @@
 	"bin": {
 		"ampm": "start.cjs"
 	},
+	"files": [
+		"server.cjs",
+		"start.cjs",
+		"model/",
+		"view/",
+		"tools/",
+		"README.md",
+		"LICENSE"
+	],
 	"engines": {
 		"node": ">=22.13.1"
 	},
