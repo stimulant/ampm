@@ -12,6 +12,9 @@
 	"bin": {
 		"ampm": "start.cjs"
 	},
+	"scripts": {
+		"test": "node --test test/*.test.cjs"
+	},
 	"files": [
 		"server.cjs",
 		"start.cjs",

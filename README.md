@@ -296,7 +296,7 @@ ampm can post the same alerts it emails to a Slack channel. Everything at `loggi
 }
 ```
 
-Each message is the subject in bold, then the log entry in a code block (cut off after 3500 characters). Slack and email can be enabled together. If the URL is missing (for example the environment variable isn't set), ampm prints a warning at startup and runs without Slack. If a post fails, ampm prints the reason to the console (never the URL) and carries on. Like `mail.password`, the webhook URL is shown as `(hidden)` in the web console.
+Each message is the subject in bold, then the log entry in a code block (cut off after 35,000 characters, under Slack's 40,000 limit). Slack and email can be enabled together. If the URL is missing (for example the environment variable isn't set), ampm prints a warning at startup and runs without Slack. If a post fails, ampm prints the reason to the console (never the URL) and carries on. Like `mail.password`, the webhook URL is shown as `(hidden)` in the web console.
 
 <a name="configuration-networking"></a>
 

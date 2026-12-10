@@ -14,6 +14,13 @@ function metaOf(info) {
   return Object.keys(meta).length ? meta : null;
 }
 
+// The text mail and Slack send for a log entry: the message, then any metadata.
+function entryText(info) {
+  var text = String(info.message);
+  var meta = metaOf(info);
+  return meta ? text + "\n\n" + util.inspect(meta, { depth: 5 }) : text;
+}
+
 // Hands every log entry at or above its level to a callback. Winston 3 loggers
 // do not emit the 'logged' event that ampm's log cache listened for under
 // winston 2, so the cache (web console feed, "App went away" history) uses this.
@@ -57,14 +64,8 @@ class MailTransport extends Transport {
   }
 
   log(info, callback) {
-    var text = String(info.message);
-    var meta = metaOf(info);
-    if (meta) {
-      text += "\n\n" + util.inspect(meta, { depth: 5 });
-    }
-
     this._transporter.sendMail(
-      Object.assign({}, this._message, { text: text }),
+      Object.assign({}, this._message, { text: entryText(info) }),
       function (err) {
         if (err) {
           // Logging this through winston would try to mail it again.
@@ -77,8 +78,9 @@ class MailTransport extends Transport {
   }
 }
 
-// Slack shows long messages poorly; keep the head of long entries.
-var SLACK_MAX_BODY = 3500;
+// Slack cuts message text at 40,000 characters (and folds long ones behind "Show more").
+// Stay under it with room for escaping, so "App went away" keeps its newest log lines.
+var SLACK_MAX_BODY = 35000;
 
 // Slack mrkdwn treats &, < and > as control characters.
 function slackEscape(text) {
@@ -107,11 +109,7 @@ class SlackTransport extends Transport {
 
   log(info, callback) {
     try {
-      var text = String(info.message);
-      var meta = metaOf(info);
-      if (meta) {
-        text += "\n\n" + util.inspect(meta, { depth: 5 });
-      }
+      var text = entryText(info);
       if (text.length > SLACK_MAX_BODY) {
         text = text.slice(0, SLACK_MAX_BODY) + "\n... (truncated)";
       }
